@@ -17,8 +17,8 @@ from fastapi import FastAPI, Request
 
 from app import llm
 from app.config import get_settings
-from app.kakao import callback_ack_response, parse_request, text_response
-from app.router import MAIN_QR, RESULT_QR, CorrectionRequest, Reply, route
+from app.kakao import callback_ack_response, parse_request, result_response, text_response
+from app.router import READY_QR, RESULT_QR, WAIT_QR, CorrectionRequest, Reply, route
 from app.state import MemoryStateStore, StateStore, UserState
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ async def _correct_and_callback(req: CorrectionRequest, state: UserState, url: s
     text = await _correct_and_save(req, state)
     try:
         async with httpx.AsyncClient(timeout=CALLBACK_TIMEOUT_SEC) as client:
-            resp = await client.post(url, json=text_response(text, MAIN_QR))
+            resp = await client.post(url, json=result_response(text, RESULT_QR))
         if resp.status_code >= 400:
             logger.error("콜백 전송 실패: HTTP %s", resp.status_code)
         else:
@@ -106,8 +106,8 @@ async def _handle_correction(
         text = await asyncio.wait_for(asyncio.shield(task), timeout=get_settings().sync_wait_sec)
     except TimeoutError:
         logger.info("동기 대기 시간 초과: 결과 보기 안내")
-        return text_response(SYNC_TIMEOUT_TEXT, RESULT_QR)
-    return text_response(text, MAIN_QR)
+        return text_response(SYNC_TIMEOUT_TEXT, WAIT_QR)
+    return result_response(text, RESULT_QR)
 
 
 @app.get("/")
@@ -132,4 +132,4 @@ async def skill(request: Request) -> dict:
         return await _handle_correction(result, state, req.callback_url)
     except Exception:  # noqa: BLE001 - 어떤 경우에도 500을 내지 않는다
         logger.exception("스킬 처리 중 예기치 못한 오류")
-        return text_response(INTERNAL_ERROR_TEXT, MAIN_QR)
+        return text_response(INTERNAL_ERROR_TEXT, READY_QR)
