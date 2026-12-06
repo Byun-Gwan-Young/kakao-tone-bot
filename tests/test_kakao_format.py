@@ -92,3 +92,50 @@ def test_parse_broken_requests_do_not_raise():
         assert req.utterance == ""
         assert req.user_id
         assert req.callback_url is None
+
+
+def test_button_pair_shows_label_and_sends_message():
+    resp = text_response("누구에게?", [("교수님", "대상:교수님"), "사용법"])
+    assert_valid_kakao(resp)
+    qrs = resp["template"]["quickReplies"]
+    assert qrs[0] == {"label": "교수님", "action": "message", "messageText": "대상:교수님"}
+    assert qrs[1]["messageText"] == "사용법"
+
+
+def test_split_result_into_copyable_bubbles():
+    from app.kakao import split_result
+
+    text = (
+        "🎯 받는 사람: 교수님  |  📌 상황: 일반\n\n"
+        "✅ 추천\n교수님, 안녕하세요.\n둘째 줄입니다.\n\n"
+        "🌿 조금 더 부드럽게\n교수님, 안녕하세요!\n\n"
+        "💡 한 줄 팁\n이름을 꼭 밝히세요."
+    )
+    parts = split_result(text)
+    assert len(parts) == 3
+    assert parts[0].startswith("🎯 받는 사람: 교수님")
+    assert "💡 이름을 꼭 밝히세요." in parts[0]
+    assert parts[1] == "교수님, 안녕하세요.\n둘째 줄입니다."
+    assert parts[2] == "교수님, 안녕하세요!"
+
+
+def test_split_result_without_soft_version():
+    from app.kakao import split_result
+
+    parts = split_result("✅ 추천\n문장 하나\n\n💡 한 줄 팁\n팁")
+    assert parts[1:] == ["문장 하나"]
+
+
+def test_split_result_falls_back_to_single_bubble():
+    from app.kakao import split_result
+
+    assert split_result("앗, 오류가 났어요") == ["앗, 오류가 났어요"]
+
+
+def test_result_response_has_at_most_3_bubbles():
+    from app.kakao import result_response
+
+    long_rec = "가" * 1500
+    resp = result_response(f"✅ 추천\n{long_rec}\n\n🌿 조금 더 부드럽게\n나\n\n💡 한 줄 팁\n다")
+    assert_valid_kakao(resp)
+    assert len(resp["template"]["outputs"]) == 3
