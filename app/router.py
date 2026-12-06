@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.kakao import Button, result_response, text_response
-from app.prompts import DEFAULT_SITUATION, SITUATIONS, TARGETS, settings_line
+from app.prompts import AUTO_TARGET, DEFAULT_SITUATION, SITUATIONS, TARGETS, settings_line
 from app.state import STEP_ASK_SITUATION, STEP_ASK_TARGET, UserState
 
 CMD_START = "처음부터"
@@ -41,18 +41,37 @@ HELP_QR: list[Button] = [CMD_START, CMD_CHANGE_TARGET, CMD_CHANGE_SITUATION]
 
 INLINE_HEAD_MAX = 20
 
-# 상황 버튼에서 라벨만 보고 뜻이 헷갈리는 것은 화면 라벨을 따로 둔다.
+# 버튼에서 라벨만 보고 뜻이 헷갈리는 것은 화면 라벨을 따로 둔다.
+TARGET_BUTTON_LABELS = {AUTO_TARGET: "알아서(바로 쓰기)"}
 SITUATION_BUTTON_LABELS = {"일반": "일반(그냥 다듬기)"}
+
+RESTART_HINT = "다시 고르고 싶으면 언제든 '처음부터'라고 보내 주세요."
+AUTO_HINT = "고르기 번거로우면 '알아서(바로 쓰기)'를 누르고 바로 문장을 보내셔도 돼요."
 
 WELCOME_TEXT = (
     "안녕하세요! 말투교정기예요 ✍️\n"
     "대충 쓴 말을 받는 사람과 상황에 맞게, 바로 보낼 수 있는 문장으로 다듬어 드려요.\n\n"
-    "먼저, 누구에게 보낼 메시지인가요?"
+    "먼저, 누구에게 보낼 메시지인가요?\n"
+    f"{AUTO_HINT}\n\n"
+    f"※ {RESTART_HINT}"
 )
-DRAFT_ASK_TARGET_TEXT = "좋아요, 이 문장을 다듬어 드릴게요 ✍️\n누구에게 보낼 메시지인가요?"
+DRAFT_ASK_TARGET_TEXT = (
+    "좋아요, 이 문장을 다듬어 드릴게요 ✍️\n"
+    "누구에게 보낼 메시지인가요?\n"
+    "(잘 모르겠으면 '알아서(바로 쓰기)'를 누르세요)"
+)
 ASK_TARGET_TEXT = "누구에게 보낼 메시지인가요?"
 ASK_SITUATION_TEXT = "어떤 상황인가요?"
-READY_TEXT = "준비 끝! 이제 보낼 말을 편하게 막 써서 보내 주세요.\n알아서 다듬어 드릴게요 ✍️"
+READY_TEXT = (
+    "준비 끝! 이제 보낼 말을 편하게 막 써서 보내 주세요.\n"
+    "알아서 다듬어 드릴게요 ✍️\n\n"
+    f"{RESTART_HINT}"
+)
+AUTO_READY_TEXT = (
+    "좋아요! 받는 사람과 상황은 문장을 보고 알아서 맞출게요.\n"
+    "이제 보낼 말을 편하게 막 써서 보내 주세요 ✍️\n\n"
+    "특정 대상에 맞추고 싶으면 언제든 '처음부터'라고 보내 주세요."
+)
 NEXT_TEXT_HINT = "이제 보낼 말을 보내 주세요."
 REDO_HINT = "방금 문장에 바로 적용하려면 '다시 다듬기'를 눌러 주세요."
 
@@ -62,6 +81,8 @@ HELP_TEXT = """✍️ 말투교정기 사용법
 • 결과는 말풍선으로 나눠서 와요. 문장 말풍선을 길게 눌러 그대로 복사하세요.
 • 아래 버튼으로 받는 사람·상황을 언제든 바꿀 수 있어요.
 • '다시 다듬기'를 누르면 방금 문장을 다른 버전으로 다시 다듬어요.
+• 받는 사람을 '알아서'로 두면 고르지 않아도 문장을 보고 알아서 맞춰요.
+• 처음부터 다시 고르려면 '처음부터'라고 보내세요.
 
 한 줄로 지정할 수도 있어요.
 예) 교수님/결석: 내일 몸살나서 수업 못갈거같아요
@@ -144,7 +165,9 @@ def parse_inline(utterance: str) -> InlineSpec | None:
 # ---------------------------------------------------------------- 응답 조각
 def target_buttons() -> list[Button]:
     """화면에는 '교수님'만 보이고, 누르면 '대상:교수님'이 전송된다."""
-    return [(label, f"{TARGET_PREFIX}{label}") for label in TARGETS]
+    return [
+        (TARGET_BUTTON_LABELS.get(label, label), f"{TARGET_PREFIX}{label}") for label in TARGETS
+    ]
 
 
 def situation_buttons() -> list[Button]:
@@ -188,14 +211,14 @@ def _correction(state: UserState, text: str) -> CorrectionRequest:
     return CorrectionRequest(text=text, target=state.target, situation=state.situation)
 
 
-def _finish_setup(state: UserState) -> Reply | CorrectionRequest:
+def _finish_setup(state: UserState, ready_text: str = READY_TEXT) -> Reply | CorrectionRequest:
     """처음 설정을 마쳤을 때: 받아 둔 문장이 있으면 바로 다듬는다."""
     state.step = None
     state.setup_done = True
     if state.draft:
         draft, state.draft = state.draft, None
         return _correction(state, draft)
-    return Reply(text_response(f"{_current(state)}\n\n{READY_TEXT}", list(READY_QR)))
+    return Reply(text_response(f"{_current(state)}\n\n{ready_text}", list(READY_QR)))
 
 
 # ---------------------------------------------------------------- 라우팅
@@ -220,7 +243,12 @@ def route(utterance: str, state: UserState) -> Reply | CorrectionRequest:
         label = text[len(TARGET_PREFIX) :].strip()
         if label in TARGETS:
             state.target = label
-            if state.step == STEP_ASK_TARGET or not state.setup_done:
+            onboarding = state.step == STEP_ASK_TARGET or not state.setup_done
+            if label == AUTO_TARGET and onboarding:
+                # '알아서'를 고르면 상황은 묻지 않고 바로 문장을 받는다.
+                state.situation = DEFAULT_SITUATION
+                return _finish_setup(state, AUTO_READY_TEXT)
+            if onboarding:
                 # 처음 설정 중이면 상황을 이어서 묻는다.
                 return _ask_situation(state, f"받는 사람: {label} ✔️\n{ASK_SITUATION_TEXT}")
             return _changed_reply(state, "받는 사람")

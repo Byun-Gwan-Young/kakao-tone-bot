@@ -6,8 +6,15 @@
 
 from __future__ import annotations
 
+# 받는 사람을 고르지 않고 바로 쓰고 싶을 때 고르는 항목
+AUTO_TARGET = "알아서"
+
 # 받는 사람: 라벨 → 모델에게 줄 설명
 TARGETS: dict[str, str] = {
+    AUTO_TARGET: (
+        "따로 정하지 않음. 원문의 호칭과 내용으로 받는 사람과 관계를 짐작해 맞추고, "
+        "짐작이 어려우면 누구에게 보내도 무난한 존댓말"
+    ),
     "상사": "직장 상사. 격식 있는 존댓말, 핵심 먼저",
     "교수님": "매우 정중, 소속·이름 밝히기, 용건 명확",
     "선배": "존댓말이지만 친근하게",
@@ -19,7 +26,7 @@ TARGETS: dict[str, str] = {
 
 # 상황: 라벨 → 모델에게 줄 설명
 SITUATIONS: dict[str, str] = {
-    "일반": "말투만 다듬기",
+    "일반": "따로 정한 상황 없음. 원문에서 상황이 드러나면 그에 맞추고, 아니면 말투만 다듬기",
     "부탁·요청": "부담 덜어주는 표현, 기한·내용 명확",
     "사과": "변명보다 인정·재발 방지 먼저",
     "감사": "무엇이 고마웠는지 구체적으로",
@@ -68,4 +75,8 @@ def build_user_prompt(target: str, situation: str, text: str) -> str:
 
 def settings_line(target: str, situation: str) -> str:
     """현재 설정을 한 줄로 보여준다. 교정 결과 머리말로도 쓴다."""
+    if target == AUTO_TARGET and situation == DEFAULT_SITUATION:
+        return "🎯 받는 사람·상황: 문장 보고 알아서"
+    if target == AUTO_TARGET:
+        return f"🎯 받는 사람: 문장 보고 알아서  |  📌 상황: {situation}"
     return f"🎯 받는 사람: {target}  |  📌 상황: {situation}"

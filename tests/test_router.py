@@ -6,6 +6,7 @@ import pytest
 
 from app.prompts import SITUATIONS, TARGETS
 from app.router import (
+    AUTO_READY_TEXT,
     HELP_QR,
     READY_QR,
     RESULT_QR,
@@ -13,6 +14,7 @@ from app.router import (
     CorrectionRequest,
     Reply,
     route,
+    target_buttons,
 )
 from app.state import STEP_ASK_SITUATION, STEP_ASK_TARGET, UserState
 from tests.test_kakao_format import assert_valid_kakao
@@ -43,7 +45,9 @@ def test_start_asks_target_first(utt):
     assert isinstance(reply, Reply)
     assert_valid_kakao(reply.response)
     assert _text(reply) == WELCOME_TEXT
-    assert _labels(reply) == list(TARGETS)
+    assert "처음부터" in _text(reply)
+    assert "알아서(바로 쓰기)" in _labels(reply)
+    assert _labels(reply) == [label for label, _ in target_buttons()]
     assert _messages(reply) == [f"대상:{t}" for t in TARGETS]
     assert st.step == STEP_ASK_TARGET
 
@@ -66,7 +70,38 @@ def test_onboarding_target_then_situation_then_ready():
     assert st.step is None and st.setup_done
     assert "받는 사람: 교수님" in _text(reply)
     assert "보낼 말" in _text(reply)
+    assert "처음부터" in _text(reply)
     assert _labels(reply) == READY_QR
+
+
+def test_auto_target_skips_situation_and_waits_for_sentence():
+    st = UserState()
+    route("", st)
+    reply = route("대상:알아서", st)
+    assert isinstance(reply, Reply)
+    assert st.setup_done and st.step is None
+    assert st.target == "알아서" and st.situation == "일반"
+    assert AUTO_READY_TEXT in _text(reply)
+    assert "문장 보고 알아서" in _text(reply)
+
+    result = route("팀장님 내일 반차 쓸게요", st)
+    assert result == CorrectionRequest(
+        text="팀장님 내일 반차 쓸게요", target="알아서", situation="일반"
+    )
+
+
+def test_auto_target_corrects_kept_draft_immediately():
+    st = UserState()
+    route("내일 반차 쓸게요", st)
+    result = route("대상:알아서", st)
+    assert result == CorrectionRequest(text="내일 반차 쓸게요", target="알아서", situation="일반")
+
+
+def test_auto_target_after_setup_only_changes_target():
+    st = UserState(setup_done=True, situation="감사")
+    reply = route("대상:알아서", st)
+    assert isinstance(reply, Reply)
+    assert st.target == "알아서" and st.situation == "감사"
 
 
 def test_sentence_before_setup_is_kept_then_corrected():
